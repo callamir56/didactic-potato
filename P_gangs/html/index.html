@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gang Menu | Admin Panel</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="placingBar" class="hidden">
+    <div class="placing-pin">
+        <img src="icons/hand.png" alt="">
+    </div>
+    <div class="placing-text">
+        <div id="placingTitle">Setting location</div>
+        <div id="placingSub">Stand on the spot and press E to save</div>
+    </div>
+    <div class="placing-keys">
+        <span><kbd>E</kbd> Save</span>
+        <span><kbd>Backspace</kbd> Cancel</span>
+    </div>
+</div>
+
+<main id="app" class="hidden">
+    <aside class="panel">
+
+        
+        <header class="panel-head">
+            <img class="brand-logo-img" src="icons/logo.png" alt="">
+            <div class="brand-text">
+                <h1>Gang Menu <span id="headerGangName">- Admin</span></h1>
+            </div>
+
+            <div class="head-spacer"></div>
+
+            <div class="head-info">
+                <span class="head-info-title">INFORMATION</span>
+                <span class="head-info-sub">Manage operations based on permissions</span>
+            </div>
+
+            <div class="role-pill">
+                <img class="role-pill-img" src="icons/user.png" alt="">
+                <span><b id="roleName">Admin</b><small id="roleSub">Full Access</small></span>
+            </div>
+
+            <button id="closeBtn" class="close-btn">Close<img src="icons/close.png" alt=""></button>
+        </header>
+
+        <div class="layout">
+
+            
+            <nav class="sidebar">
+                <button class="nav-item active" data-view="list">
+                    <img class="nav-icon" src="icons/people.png" alt="">
+                    <span class="nav-label">Gangs</span>
+                </button>
+
+                <button class="nav-item" data-view="create">
+                    <img class="nav-icon" src="icons/folder.png" alt="">
+                    <span class="nav-label">Create Gang</span>
+                </button>
+
+                <button class="nav-item" data-view="config">
+                    <img class="nav-icon" src="icons/gear.png" alt="">
+                    <span class="nav-label">Gang Config</span>
+                </button>
+
+                <div class="nav-section">SPOT LOCATIONS</div>
+
+                <button class="nav-item" data-spot="boss">
+                    <img class="nav-icon" src="icons/crown.png" alt="">
+                    <span class="nav-label">Boss Menu</span>
+                </button>
+
+                <button class="nav-item" data-spot="locker">
+                    <img class="nav-icon" src="icons/bureau.png" alt="">
+                    <span class="nav-label">Locker</span>
+                </button>
+
+                <button class="nav-item" data-spot="cloakroom">
+                    <img class="nav-icon" src="icons/hanger.png" alt="">
+                    <span class="nav-label">Cloakroom</span>
+                </button>
+
+                <button class="nav-item" data-spot="stash">
+                    <img class="nav-icon" src="icons/safe.png" alt="">
+                    <span class="nav-label">Stash</span>
+                </button>
+
+                <button class="nav-item" data-spot="craft">
+                    <img class="nav-icon" src="icons/drill.png" alt="">
+                    <span class="nav-label">Craft</span>
+                </button>
+
+                <button class="nav-item" data-spot="garage">
+                    <img class="nav-icon" src="icons/parking.png" alt="">
+                    <span class="nav-label">Garage</span>
+                </button>
+
+                <button class="nav-item" data-spot="blip">
+                    <img class="nav-icon" src="icons/flag.png" alt="">
+                    <span class="nav-label">Gang Blip</span>
+                </button>
+
+                <div class="sidebar-bottom">
+                    <button id="helpBtn" class="nav-item">
+                        <img class="nav-icon" src="icons/help-gear.png" alt="">
+                        <span class="nav-label">Help</span>
+                    </button>
+                </div>
+            </nav>
+
+            
+            <section class="main">
+
+                
+                <div id="viewList">
+                    <div class="main-head">
+                        <h2 class="gradient-title">Available Gangs</h2>
+                        <button id="openCreateBtn" class="btn btn-primary">
+                            <img class="btn-icon" src="icons/folder.png" alt="">
+                            Create New Gang
+                        </button>
+                    </div>
+
+                    <div class="level-row">
+                        <span class="level-label">Set Locations</span>
+                        <span id="spotsProgressText" class="level-value">0 / 0</span>
+                    </div>
+                    <div class="level-track"><div id="spotsProgressFill"></div></div>
+
+                    <div id="gangList"></div>
+
+                    <div id="emptyList" class="empty" hidden>
+                        <div class="empty-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V9l8-5 8 5v11"/><path d="M9 20v-6h6v6"/></svg>
+                        </div>
+                        <h3>No gangs yet</h3>
+                        <p>Use "Create New Gang" to create your first gang.</p>
+                    </div>
+                </div>
+
+                
+                <div id="viewCreate" hidden>
+                    <button class="back-btn" data-back>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+                        Back to Gangs
+                    </button>
+
+                    <div class="form-card">
+                        <h2 class="gradient-title">Create New Gang</h2>
+                        <p class="main-sub">Just a name — no boss needed yet. Afterwards set the locations and ranks, then assign the boss with <kbd>/setgang</kbd>.</p>
+
+                        <label class="field">
+                            <span>Gang Name <b>*</b></span>
+                            <input id="gangNameInput" type="text" maxlength="60" placeholder="e.g. Cartel" autocomplete="off">
+                        </label>
+
+                        <div id="createError" class="form-error" hidden></div>
+
+                        <button id="createBtn" class="btn btn-primary btn-block">Create Gang</button>
+                    </div>
+                </div>
+
+                
+                <div id="viewConfig" hidden>
+                    <button class="back-btn" data-back>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+                        Back to Gangs
+                    </button>
+
+                    <h2 class="gradient-title" style="margin-bottom:14px;">Gang Configuration</h2>
+
+                    <div class="gang-hero">
+                        <div id="cfgAvatar" class="gang-hero-avatar">?</div>
+                        <div class="gang-hero-info">
+                            <h3 id="cfgName">—</h3>
+                            <p id="cfgBoss">Boss: —</p>
+                            <p id="cfgMeta" class="cfg-meta">—</p>
+                        </div>
+                        <span id="cfgOnline" class="online-pill"><i></i>Offline</span>
+                    </div>
+
+                    <div class="section-title">
+                        <h3>Gang Locations</h3>
+                        <span id="cfgSpotsCount">0 / 7 set</span>
+                    </div>
+                    <p class="spots-hint">Click "Set" on a location, go to the spot and press <kbd>E</kbd>. Press <kbd>Backspace</kbd> to cancel.</p>
+
+                    <div class="spots">
+                        <div class="spot-row" data-key="boss" data-label="Boss Menu">
+                            <div class="spot-main">
+                                <div class="spot-icon">
+                                    <img src="icons/crown.png" alt="">
+                                </div>
+                                <div class="spot-info">
+                                    <div class="spot-top"><h4>Boss Menu</h4><span class="spot-status">Not set</span></div>
+                                    <span class="spot-en">BOSS MENU</span>
+                                    <span class="spot-coords">—</span>
+                                </div>
+                            </div>
+                            <div class="spot-actions">
+                                <button class="set-spot-btn">Set</button>
+                                <button class="clear-spot-btn hidden" title="Remove location"><img src="icons/close.png" alt=""></button>
+                            </div>
+                        </div>
+
+                        <div class="spot-row" data-key="locker" data-label="Locker">
+                            <div class="spot-main">
+                                <div class="spot-icon">
+                                    <img src="icons/bureau.png" alt="">
+                                </div>
+                                <div class="spot-info">
+                                    <div class="spot-top"><h4>Locker</h4><span class="spot-status">Not set</span></div>
+                                    <span class="spot-en">LOCKER</span>
+                                    <span class="spot-coords">—</span>
+                                </div>
+                            </div>
+                            <div class="spot-actions">
+                                <button class="set-spot-btn">Set</button>
+                                <button class="clear-spot-btn hidden" title="Remove location"><img src="icons/close.png" alt=""></button>
+                            </div>
+                        </div>
+
+                        <div class="spot-row" data-key="cloakroom" data-label="Cloakroom">
+                            <div class="spot-main">
+                                <div class="spot-icon">
+                                    <img src="icons/hanger.png" alt="">
+                                </div>
+                                <div class="spot-info">
+                                    <div class="spot-top"><h4>Cloakroom</h4><span class="spot-status">Not set</span></div>
+                                    <span class="spot-en">CLOAKROOM</span>
+                                    <span class="spot-coords">—</span>
+                                </div>
+                            </div>
+                            <div class="spot-actions">
+                                <button class="set-spot-btn">Set</button>
+                                <button class="clear-spot-btn hidden" title="Remove location"><img src="icons/close.png" alt=""></button>
+                            </div>
+                        </div>
+
+                        <div class="spot-row" data-key="stash" data-label="Stash">
+                            <div class="spot-main">
+                                <div class="spot-icon">
+                                    <img src="icons/safe.png" alt="">
+                                </div>
+                                <div class="spot-info">
+                                    <div class="spot-top"><h4>Stash</h4><span class="spot-status">Not set</span></div>
+                                    <span class="spot-en">STASH</span>
+                                    <span class="spot-coords">—</span>
+                                </div>
+                            </div>
+                            <div class="spot-actions">
+                                <button class="set-spot-btn">Set</button>
+                                <button class="clear-spot-btn hidden" title="Remove location"><img src="icons/close.png" alt=""></button>
+                            </div>
+                        </div>
+
+                        <div class="spot-row" data-key="craft" data-label="Craft">
+                            <div class="spot-main">
+                                <div class="spot-icon">
+                                    <img src="icons/drill.png" alt="">
+                                </div>
+                                <div class="spot-info">
+                                    <div class="spot-top"><h4>Craft</h4><span class="spot-status">Not set</span></div>
+                                    <span class="spot-en">CRAFT</span>
+                                    <span class="spot-coords">—</span>
+                                </div>
+                            </div>
+                            <div class="spot-actions">
+                                <button class="set-spot-btn">Set</button>
+                                <button class="clear-spot-btn hidden" title="Remove location"><img src="icons/close.png" alt=""></button>
+                            </div>
+                        </div>
+
+                        <div class="spot-row" data-key="garage" data-label="Garage">
+                            <div class="spot-main">
+                                <div class="spot-icon">
+                                    <img src="icons/parking.png" alt="">
+                                </div>
+                                <div class="spot-info">
+                                    <div class="spot-top"><h4>Garage</h4><span class="spot-status">Not set</span></div>
+                                    <span class="spot-en">GARAGE</span>
+                                    <span class="spot-coords">—</span>
+                                </div>
+                            </div>
+                            <div class="spot-actions">
+                                <button class="set-spot-btn">Set</button>
+                                <button class="clear-spot-btn hidden" title="Remove location"><img src="icons/close.png" alt=""></button>
+                            </div>
+                        </div>
+                        <div class="spot-row" data-key="blip" data-label="Gang Blip">
+                            <div class="spot-main">
+                                <div class="spot-icon">
+                                    <img src="icons/flag.png" alt="">
+                                </div>
+                                <div class="spot-info">
+                                    <div class="spot-top"><h4>Gang Blip</h4><span class="spot-status">Not set</span></div>
+                                    <span class="spot-en">MAP BLIP (MEMBERS)</span>
+                                    <span class="spot-coords">—</span>
+                                </div>
+                            </div>
+                            <div class="spot-actions">
+                                <button class="set-spot-btn">Set</button>
+                                <button class="clear-spot-btn hidden" title="Remove location"><img src="icons/close.png" alt=""></button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="section-title">
+                        <h3>Gang Ranks</h3>
+                        <span id="cfgRanksCount">0 / 10</span>
+                    </div>
+                    <p class="spots-hint">Add up to 10 ranks with custom names. Choose which rank is recognised as the <b>boss rank</b>. Members are assigned a rank with <kbd>/setgang</kbd> using the rank name.</p>
+
+                    <div id="rankError" class="form-error" hidden></div>
+                    <div class="rank-add-row">
+                        <input id="rankNameInput" type="text" maxlength="24" placeholder="Rank name, e.g. Capo" autocomplete="off">
+                        <button id="addRankBtn" class="btn btn-primary" type="button"><img class="btn-icon" src="icons/plus.png" alt="">Add Rank</button>
+                    </div>
+                    <div id="rankList"></div>
+
+                    <div class="danger-zone">
+                        <div>
+                            <h4><img src="icons/shutdown.png" alt="">Delete Gang</h4>
+                            <p>This gang and all of its locations will be permanently deleted.</p>
+                        </div>
+                        <button id="deleteGangBtn" class="btn btn-danger-ghost">Delete Gang</button>
+                    </div>
+                </div>
+
+            </section>
+        </div>
+    </aside>
+
+    
+    <div id="helpModal" class="help-modal hidden">
+        <div class="help-card">
+            <div class="help-head">
+                <img src="icons/help-gear.png" alt="">
+                <div>
+                    <h3>How to create a gang</h3>
+                    <p>Step-by-step guide for the gang admin panel</p>
+                </div>
+                <button id="helpCloseBtn" class="icon-btn" type="button" title="Close"><img src="icons/close.png" alt=""></button>
+            </div>
+
+            <ol class="help-steps">
+                <li>
+                    <div><b>Open the panel</b><span>Admins type <kbd>/gangs</kbd> in chat to open the gang menu.</span></div>
+                </li>
+                <li>
+                    <div><b>Create the gang</b><span>Open <b>Create Gang</b>, enter a gang name and press <b>Create Gang</b>. No boss is needed yet — afterwards, set the boss with <kbd>/setgang [playerId] [gangName] [bossRank]</kbd>.</span></div>
+                </li>
+                <li>
+                    <div><b>Set the gang locations</b><span>In <b>Gang Config</b>, click <b>Set</b> on a location, walk to the exact spot in the city and press <kbd>E</kbd> to save it (<kbd>Backspace</kbd> cancels). Set all of them: Boss Menu, Locker, Cloakroom, Stash, Craft, Garage and the Gang Blip.</span></div>
+                </li>
+                <li>
+                    <div><b>Define the ranks</b><span>Add up to 10 ranks with custom names, then choose which rank is recognised as the <b>boss rank</b>.</span></div>
+                </li>
+                <li>
+                    <div><b>Add members</b><span>Use <kbd>/setgang [playerId] [gangName] [rank]</kbd> in chat to assign a player to the gang with a rank.</span></div>
+                </li>
+                <li>
+                    <div><b>Gang vehicles</b><span>Sit in a vehicle and run <kbd>/setgangcar [gangName]</kbd> to assign it to the gang garage with all of its tuning saved.</span></div>
+                </li>
+                <li>
+                    <div><b>In game</b><span>Members see the gang blip on the map and use the ox_target spots. The boss opens the Boss Menu at the boss location to manage the fund, members and garage vehicles. <kbd>ESC</kbd> closes menus.</span></div>
+                </li>
+            </ol>
+
+            <div class="help-foot">Made by <b>DEVKARIMI</b> Team</div>
+        </div>
+    </div>
+</main>
+
+
+
+<section id="bossApp" class="hidden">
+    <div class="boss-window">
+        <header class="boss-head">
+            <img class="boss-logo" src="icons/logo.png" alt="">
+            <div class="boss-head-main">
+                <span class="boss-kicker">Boss Menu</span>
+                <h2 id="bossGangName">—</h2>
+            </div>
+            <div class="boss-head-side">
+                <span class="boss-chip"><img src="icons/crown.png" alt=""><span id="bossGangBoss">—</span></span>
+                <button id="bossBellBtn" class="icon-btn" type="button" title="Announcements"><img src="icons/bell.png" alt=""></button>
+                <button id="bossMoreBtn" class="icon-btn" type="button" title="More"><img src="icons/more.png" alt=""></button>
+                <button id="bossCloseBtn" class="icon-btn" type="button" title="Close"><img src="icons/close.png" alt=""></button>
+            </div>
+        </header>
+
+        <div class="boss-body">
+            <div class="boss-fund">
+                <div class="fund-amount">
+                    <span class="fund-label"><img src="icons/coins.png" alt="">Gang Fund</span>
+                    <span id="bossFundText" class="fund-value">$0</span>
+                </div>
+                <div class="fund-control">
+                    <input id="bossDepositInput" type="number" min="1" placeholder="Amount to deposit" autocomplete="off">
+                    <button id="bossDepositBtn" class="btn btn-primary" type="button"><img class="btn-icon" src="icons/money.png" alt="">Deposit</button>
+                </div>
+                <div class="fund-control">
+                    <input id="bossWithdrawInput" type="number" min="1" placeholder="Amount to withdraw" autocomplete="off">
+                    <button id="bossWithdrawBtn" class="btn" type="button"><img class="btn-icon" src="icons/arrow-down-right.png" alt="">Withdraw</button>
+                </div>
+            </div>
+
+            <div class="boss-card">
+                <div class="boss-card-head">
+                    <h3><img src="icons/people.png" alt="">Members</h3>
+                    <span id="bossMemberCount" class="boss-count">0</span>
+                </div>
+                <table class="boss-table">
+                    <thead>
+                        <tr><th>Member</th><th>Status</th><th>Rank</th><th><img class="th-icon" src="icons/triple-arrows.png" alt="">Change Rank</th><th>Action</th></tr>
+                    </thead>
+                    <tbody id="bossMemberList"></tbody>
+                </table>
+            </div>
+
+                        <div class="boss-card">
+                <div class="boss-card-head">
+                    <h3><img src="icons/hanger.png" alt="">Gang Outfits</h3>
+                    <span id="bossOutfitCount" class="boss-count"></span>
+                </div>
+                <p class="spots-hint">Wear an outfit first, then save it here. In the cloakroom, members wear their own rank outfit — or the default outfit when their rank has none.</p>
+                <div id="bossOutfitList"></div>
+            </div>
+
+<div class="boss-card">
+                <div class="boss-card-head">
+                    <h3><img src="icons/parking.png" alt="">Gang Vehicles</h3>
+                    <span id="bossVehicleCount" class="boss-count">0</span>
+                </div>
+                <p class="spots-hint">Vehicles outside the garage can be respawned into the garage for $500. A vehicle with someone inside cannot be respawned.</p>
+                <table class="boss-table">
+                    <thead>
+                        <tr><th>Vehicle</th><th>Plate</th><th>Status</th><th>Action</th></tr>
+                    </thead>
+                    <tbody id="bossVehicleList"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</section>
+
+
+<section id="f5App" class="hidden">
+    <div class="f5-panel">
+        <div class="f5-head">
+            <div>
+                <span class="f5-kicker" id="f5GangName">Gang</span>
+                <h3>Criminal Menu</h3>
+            </div>
+            <button type="button" class="icon-btn" data-f5-close title="Close"><img src="icons/close.png" alt=""></button>
+        </div>
+        <div class="f5-target" id="f5TargetLabel">No player nearby</div>
+        <div class="f5-actions">
+            <button type="button" class="btn f5-btn" data-f5="cuff" id="f5CuffBtn">Handcuff</button>
+            <button type="button" class="btn f5-btn" data-f5="search">Search</button>
+            <button type="button" class="btn f5-btn" data-f5="escort" id="f5EscortBtn">Escort</button>
+            <button type="button" class="btn f5-btn" data-f5="vehicleIn">Put in Vehicle</button>
+            <button type="button" class="btn f5-btn" data-f5="vehicleOut">Take Out of Vehicle</button>
+            <button type="button" class="btn f5-btn" data-f5="rob">Rob Cash</button>
+            <button type="button" class="btn f5-btn" data-f5="blindfold" id="f5BlindBtn">Blindfold</button>
+        </div>
+        <div class="f5-sep"></div>
+        <div class="f5-actions">
+            <button type="button" class="btn f5-btn" data-f5="handsup" id="f5HandsBtn">Hands Up</button>
+            <button type="button" class="btn f5-btn" data-f5="refresh">Refresh Target</button>
+        </div>
+    </div>
+</section>
+
+<div id="notifyWrap"></div>
+
+<script src="script.js"></script>
+</body>
+</html>
