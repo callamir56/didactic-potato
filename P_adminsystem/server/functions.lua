@@ -15,7 +15,7 @@ do
     end
     for alias, canonical in pairs(AdminSystem.GroupAliases or {}) do
         if AdminSystem.IsStaffGroup(canonical) then
-            ExecuteCommand(('add_principal group.%s group.%s'):format(canonical, alias))
+            ExecuteCommand(('add_principal group.%s group.%s'):format(alias, canonical))
             ExecuteCommand(('add_ace group.%s esx_adminsystem.%s allow'):format(alias, alias))
         end
     end

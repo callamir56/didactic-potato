@@ -12,6 +12,32 @@ local function validTarget(targetId)
     return id and id > 0 and Framework.GetPlayer(id) ~= nil and id or nil
 end
 local SendNotification
+-- Harmful actions are not allowed against staff of equal or higher rank.
+local function canActOn(source, targetId)
+    if source == targetId or AdminSystem.CanModerate(Framework.GetGroup(source), Framework.GetGroup(targetId)) then return true end
+    SendNotification(source, 'error', locale('cannot_manage_hierarchy'))
+    return false
+end
+-- Highest rank an offline player holds: database group, stored rank or configured identifier.
+local function offlineGroup(identifier, dbGroup)
+    local license = AdminSystem.LicenseIdentifier(identifier)
+    local group = dbGroup or 'user'
+    local other = { Config.Menu.AdminIdentifiers[license], AdminSystem.GetStoredGroup({ license }) }
+    for _, candidate in pairs(other) do
+        if (AdminSystem.GetGroupRank(candidate) or 1) > (AdminSystem.GetGroupRank(group) or 1) then group = candidate end
+    end
+    return group
+end
+local function canActOnOffline(source, identifier)
+    local dbGroup
+    if Framework.Name == 'esx' then
+        local row = MySQL.single.await('SELECT `group` FROM users WHERE identifier = ?', { identifier })
+        dbGroup = row and row['group']
+    end
+    if AdminSystem.CanModerate(Framework.GetGroup(source), offlineGroup(identifier, dbGroup)) then return true end
+    SendNotification(source, 'error', locale('cannot_manage_hierarchy'))
+    return false
+end
 local function requiresPlayerData(source)
     if Framework.HasPlayerData() then return false end
     SendNotification(source, 'error', locale('framework_required'))
@@ -40,7 +66,8 @@ local function validJob(job, grade)
 end
 local function validPlate(plate)
     if type(plate) ~= 'string' then return nil end
-    plate = plate:upper():gsub('[^A-Z0-9]', '')
+    -- ESX plates often contain a space ("ABC 123"), so only trim the ends.
+    plate = plate:upper():gsub('[^A-Z0-9 ]', ''):match('^%s*(.-)%s*$')
     if #plate < 2 or #plate > 8 then return nil end
     return plate
 end
@@ -63,10 +90,7 @@ local function isOnlineIdentifier(identifier)
     return false
 end
 local function offlineBanIdentifier(identifier)
-    if type(identifier) ~= 'string' then return nil end
-    local char = identifier:match('^char%d+:(.+)$')
-    if char then return 'license:' .. char end
-    return identifier
+    return AdminSystem.LicenseIdentifier(identifier)
 end
 local function banIsActive(ban)
     if not ban or (ban.unbanned_by ~= nil and ban.unbanned_by ~= '') then return false end
@@ -275,7 +299,15 @@ lib.callback.register('esx_adminsystem:menu:getPlayerData', function(source, tar
     if tasks == 0 then
         finishData()
     end
-    while resultData == nil do Wait(50) end
+    local deadline = GetGameTimer() + 5000
+    while resultData == nil do
+        Wait(50)
+        -- A failed query never calls back; answer with what we have instead of waiting forever.
+        if resultData == nil and GetGameTimer() > deadline then
+            tasks = 0
+            finishData()
+        end
+    end
     return resultData
 end)
 lib.callback.register('esx_adminsystem:menu:getMyPermissions', function(source)
@@ -772,8 +804,9 @@ AddEventHandler('esx_adminsystem:menu:kick', function(targetId, reason)
     if not reason then return end
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
+    local targetIdentifier = Framework.GetIdentifier(targetId)
     DropPlayer(targetId, locale('kicked_reason', reason))
-    LogAction(Framework.GetIdentifier(source), adminName, 'kick', 'moderation', reason, Framework.GetIdentifier(targetId), targetName, source, targetId)
+    LogAction(Framework.GetIdentifier(source), adminName, 'kick', 'moderation', reason, targetIdentifier, targetName, source, targetId)
     SendNotification(source, 'success', locale('player_kicked'))
 end)
 RegisterNetEvent('esx_adminsystem:menu:goto')
@@ -797,6 +830,7 @@ AddEventHandler('esx_adminsystem:menu:bring', function(targetId)
     if not HasPermission(source, 'bring') then return end
     targetId = validTarget(targetId)
     if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    if not canActOn(source, targetId) then return end
     local coords = Framework.GetPlayerCoords(source)
     if not coords then return end
     TriggerClientEvent('esx_adminsystem:menu:teleportTo', targetId, coords)
@@ -838,6 +872,7 @@ AddEventHandler('esx_adminsystem:menu:kill', function(targetId)
     if not HasPermission(source, 'kill') then return end
     targetId = validTarget(targetId)
     if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    if not canActOn(source, targetId) then return end
     TriggerClientEvent('esx_adminsystem:menu:kill', targetId)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
@@ -851,6 +886,7 @@ AddEventHandler('esx_adminsystem:menu:freeze', function(targetId)
     if not HasPermission(source, 'freeze') then return end
     targetId = validTarget(targetId)
     if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    if not canActOn(source, targetId) then return end
     TriggerClientEvent('esx_adminsystem:menu:freeze', targetId)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
@@ -878,6 +914,7 @@ AddEventHandler('esx_adminsystem:menu:setJob', function(targetId, job, grade)
     if requiresPlayerData(source) then return end
     targetId = validTarget(targetId)
     if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    if not canActOn(source, targetId) then return end
     job, grade = validJob(job, grade or 0)
     if not job then return SendNotification(source, 'error', locale('invalid_job')) end
     local Player = Framework.GetPlayer(targetId)
@@ -935,6 +972,7 @@ AddEventHandler('esx_adminsystem:menu:removeMoney', function(targetId, moneyType
     if requiresPlayerData(source) then return end
     targetId = validTarget(targetId)
     if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    if not canActOn(source, targetId) then return end
     local Player = Framework.GetPlayer(targetId)
     if not Player then return SendNotification(source, 'error', locale('player_not_found')) end
     amount = positiveAmount(amount)
@@ -969,6 +1007,7 @@ AddEventHandler('esx_adminsystem:menu:removeItem', function(targetId, itemName, 
     if Framework.Name == 'standalone' and Config.Menu.InventorySystem == 'standalone' then return SendNotification(source, 'error', locale('inventory_required')) end
     targetId = validTarget(targetId)
     if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    if not canActOn(source, targetId) then return end
     local Player = Framework.GetPlayer(targetId)
     if not Player then return SendNotification(source, 'error', locale('player_not_found')) end
     count = positiveAmount(count)
@@ -995,6 +1034,7 @@ AddEventHandler('esx_adminsystem:menu:clearInventory', function(targetId)
     if Framework.Name == 'standalone' and Config.Menu.InventorySystem == 'standalone' then return SendNotification(source, 'error', locale('inventory_required')) end
     targetId = validTarget(targetId)
     if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    if not canActOn(source, targetId) then return end
     Framework.ClearInventory(targetId)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
@@ -1007,6 +1047,7 @@ AddEventHandler('esx_adminsystem:menu:clearWeapons', function(targetId)
     if not HasPermission(source, 'clear_inventory') then return end
     targetId = validTarget(targetId)
     if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    if not canActOn(source, targetId) then return end
     Framework.ClearWeapons(targetId)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
@@ -1191,12 +1232,37 @@ AddEventHandler('esx_adminsystem:menu:changePlate', function(oldPlate, newPlate)
     if not HasPermission(source, 'manage_vehicles') then return end
     if requiresPlayerData(source) then return end
     oldPlate, newPlate = validPlate(oldPlate), validPlate(newPlate)
-    if not oldPlate or not newPlate then return end
-    MySQL.Async.execute('UPDATE ' .. Framework.GetVehiclesTable() .. ' SET plate = ? WHERE plate = ?', { newPlate, oldPlate })
+    if not oldPlate or not newPlate or oldPlate == newPlate then return end
+    local vehTable = Framework.GetVehiclesTable()
+    local dataCol = Framework.GetVehicleDataColumn()
+    local rows = MySQL.query.await('SELECT plate, ' .. dataCol .. ' AS data FROM ' .. vehTable .. ' WHERE plate = ? OR plate = ?', { oldPlate, newPlate }) or {}
+    local vehicle
+    for _, row in ipairs(rows) do
+        if row.plate:upper() == newPlate then return SendNotification(source, 'error', locale('plate_in_use', newPlate)) end
+        vehicle = row
+    end
+    if not vehicle then return SendNotification(source, 'error', locale('vehicle_not_found')) end
+    -- The saved vehicle properties also contain the plate.
+    local data = vehicle.data
+    local ok, props = pcall(json.decode, data or '')
+    if ok and type(props) == 'table' and props.plate then
+        props.plate = newPlate
+        data = json.encode(props)
+    end
+    MySQL.query.await('UPDATE ' .. vehTable .. ' SET plate = ?, ' .. dataCol .. ' = ? WHERE plate = ?', { newPlate, data, vehicle.plate })
     local adminName = GetFormattedName(source)
     LogAction(Framework.GetIdentifier(source), adminName, 'changeplate', 'vehicle', 'Changed plate from ' .. oldPlate .. ' to ' .. newPlate, '', '', source, nil)
     SendNotification(source, 'success', locale('plate_changed', newPlate))
 end)
+-- Adds an ESX vehicle as stored so that it can be taken out of a garage.
+local function insertEsxVehicle(identifier, model, plate)
+    if MySQL.scalar.await('SELECT 1 FROM owned_vehicles WHERE plate = ?', { plate }) then return false end
+    local props = { model = GetHashKey(model), plate = plate }
+    if not MySQL.insert.await('INSERT INTO owned_vehicles (owner, plate, vehicle) VALUES (?, ?, ?)', { identifier, plate, json.encode(props) }) then return false end
+    -- `stored` is added by garage scripts; without the column this statement only logs an error.
+    MySQL.update('UPDATE owned_vehicles SET `stored` = 1 WHERE plate = ?', { plate })
+    return true
+end
 RegisterNetEvent('esx_adminsystem:menu:addVehicle')
 AddEventHandler('esx_adminsystem:menu:addVehicle', function(playerId, model, plate)
     local source = source
@@ -1209,11 +1275,9 @@ AddEventHandler('esx_adminsystem:menu:addVehicle', function(playerId, model, pla
     model, plate = validModel(model), validPlate(plate)
     if not model or not plate then return end
     local identifier = Framework.GetIdentifier(playerId)
-    local vehTable = Framework.GetVehiclesTable()
-    local ownerCol = Framework.GetVehicleOwnerColumn()
+    local targetName = GetFormattedName(playerId)
     if Framework.Name == 'esx' then
-        local props = { model = GetHashKey(model), plate = plate }
-        MySQL.Async.execute('INSERT INTO ' .. vehTable .. ' (' .. ownerCol .. ', plate, vehicle) VALUES (?, ?, ?)', { identifier, plate, json.encode(props) })
+        if not insertEsxVehicle(identifier, model, plate) then return SendNotification(source, 'error', locale('plate_in_use', plate)) end
     else
         local playerLicense = GetPlayerIdentifierByType(playerId, 'license')
         local licenseStr = nil
@@ -1228,7 +1292,6 @@ AddEventHandler('esx_adminsystem:menu:addVehicle', function(playerId, model, pla
         ]], { licenseStr, identifier, model, tostring(GetHashKey(model)), nil, plate, nil, nil })
     end
     local adminName = GetFormattedName(source)
-    local targetName = GetFormattedName(playerId)
     LogAction(Framework.GetIdentifier(source), adminName, 'addvehicle', 'vehicle', 'Added vehicle ' .. model .. ' plate ' .. plate, tostring(playerId), targetName, source, playerId)
     SendNotification(source, 'success', locale('vehicle_added', model, plate))
 end)
@@ -1398,7 +1461,7 @@ lib.callback.register('esx_adminsystem:menu:getWarnings', function(source, targe
     local p = promise.new()
     MySQL.Async.fetchAll('SELECT id, admin_name as admin, reason, UNIX_TIMESTAMP(timestamp) as date FROM admin_warnings WHERE target_identifier = ? ORDER BY timestamp DESC', {identifier}, function(results)
         local warnings = {}
-        for _, w in ipairs(results or {}) do warnings[#warnings + 1] = { id = w.id, admin = w.admin, reason = w.reason, timestamp = w.date } end
+        for _, w in ipairs(results or {}) do warnings[#warnings + 1] = { id = w.id, admin_name = w.admin, reason = w.reason, timestamp = w.date } end
         p:resolve(warnings)
     end)
     return Citizen.Await(p)
@@ -1550,8 +1613,10 @@ lib.callback.register('esx_adminsystem:menu:getOfflinePlayerData', function(sour
             if u.inventory and type(u.inventory) == 'string' and u.inventory ~= '' then
                 local okInv, parsed = pcall(json.decode, u.inventory)
                 if okInv and type(parsed) == 'table' then
-                    for _, item in pairs(parsed) do
-                        if item.name and item.count and item.count > 0 then
+                    for name, item in pairs(parsed) do
+                        -- ESX stores { name = count }, ox_inventory stores a list of items.
+                        if type(item) == 'number' then item = { name = name, count = item } end
+                        if type(item) == 'table' and item.name and (tonumber(item.count) or 0) > 0 then
                             table.insert(invData, { name = item.name, label = item.label or item.name, count = item.count, slot = item.slot or 0, image = 'nui://ox_inventory/web/images/' .. item.name .. '.png' })
                         end
                     end
@@ -1632,6 +1697,7 @@ AddEventHandler('esx_adminsystem:menu:offlineSetJob', function(identifier, job, 
     if isOnlineIdentifier(identifier) then return end
     job, grade = validJob(job, grade or 0)
     if not job then return SendNotification(source, 'error', locale('invalid_job')) end
+    if not canActOnOffline(source, identifier) then return end
     if Framework.Name == 'esx' then
         MySQL.Async.execute('UPDATE users SET job = ?, job_grade = ? WHERE identifier = ?', {job, grade, identifier})
     else
@@ -1654,7 +1720,7 @@ AddEventHandler('esx_adminsystem:menu:offlineSetGroup', function(identifier, gro
     if not IsAdmin(source) or not HasPermission(source, 'offline_set_group') then return end
     if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or #identifier > 255 then return end
     if isOnlineIdentifier(identifier) then return end
-    group = AdminSystem.NormalizeGroup(group)
+    group = AdminSystem.ResolveGroup(group)
     if not AdminSystem.IsAllowedSetGroup(group) then return SendNotification(source, 'error', locale('invalid_group')) end
     if Framework.Name == 'standalone' then
         local oldGroup = AdminSystem.GetStoredGroup({ identifier }) or 'user'
@@ -1668,9 +1734,11 @@ AddEventHandler('esx_adminsystem:menu:offlineSetGroup', function(identifier, gro
         local idCol = Framework.GetIdentifierColumn()
         MySQL.Async.fetchAll('SELECT `group` FROM users WHERE identifier = ?', {identifier}, function(rows)
             if not rows or not rows[1] then return SendNotification(source, 'error', locale('player_not_found')) end
-            local allowed, reason = AdminSystem.CanManageGroup(Framework.GetGroup(source), rows[1]['group'], group, false)
+            local allowed, reason = AdminSystem.CanManageGroup(Framework.GetGroup(source), offlineGroup(identifier, rows[1]['group']), group, false)
             if not allowed then return SendNotification(source, 'error', locale(reason)) end
             MySQL.Async.execute('UPDATE ' .. usersTable .. ' SET `group` = ? WHERE ' .. idCol .. ' = ?', {group, identifier})
+            -- Overrides any rank stored earlier; dropped again once the player loads with this group.
+            AdminSystem.SetStoredGroup({ AdminSystem.LicenseIdentifier(identifier) }, group)
             local adminName = GetFormattedName(source)
             LogAction(Framework.GetIdentifier(source), adminName, 'set_group', 'management', 'Offline set group to ' .. group, identifier, '', source, nil)
             SendNotification(source, 'success', locale('offline_group_updated', group))
@@ -1700,7 +1768,7 @@ AddEventHandler('esx_adminsystem:menu:offlineSetMoney', function(identifier, mon
     if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or not validAccount(moneyType) or #identifier > 255 then return end
     if isOnlineIdentifier(identifier) then return end
     amount = positiveAmount(amount)
-    if not amount then return end
+    if not amount or not canActOnOffline(source, identifier) then return end
     local usersTable = Framework.GetUsersTable()
     local idCol = Framework.GetIdentifierColumn()
     local moneyCol = Framework.Name == 'esx' and 'accounts' or 'money'
@@ -1727,7 +1795,7 @@ AddEventHandler('esx_adminsystem:menu:offlineRemoveMoney', function(identifier, 
     if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or not validAccount(moneyType) or #identifier > 255 then return end
     if isOnlineIdentifier(identifier) then return end
     amount = positiveAmount(amount)
-    if not amount then return end
+    if not amount or not canActOnOffline(source, identifier) then return end
     local usersTable = Framework.GetUsersTable()
     local idCol = Framework.GetIdentifierColumn()
     local moneyCol = Framework.Name == 'esx' and 'accounts' or 'money'
@@ -1747,6 +1815,11 @@ AddEventHandler('esx_adminsystem:menu:offlineRemoveMoney', function(identifier, 
         SendNotification(source, 'success', locale('offline_money_removed', amount, moneyType))
     end)
 end)
+-- users.inventory is a list of items with ox_inventory, or a { name = count } map with ESX.
+local function isItemList(inventory)
+    if next(inventory) == nil then return Config.Menu.InventorySystem == 'ox_inventory' end
+    return inventory[1] ~= nil
+end
 RegisterNetEvent('esx_adminsystem:menu:offlineGiveItem')
 AddEventHandler('esx_adminsystem:menu:offlineGiveItem', function(identifier, itemName, amount)
     local source = source
@@ -1765,14 +1838,18 @@ AddEventHandler('esx_adminsystem:menu:offlineGiveItem', function(identifier, ite
             local ok, parsed = pcall(json.decode, rows[1].inventory)
             if ok and type(parsed) == 'table' then inventory = parsed end
         end
-        local found = false
-        for i=1, #inventory do
-            if inventory[i].name == itemName then inventory[i].count = (inventory[i].count or 0) + amount; found = true; break end
-        end
-        if not found then
-            local maxSlot = 0
-            for i=1, #inventory do if inventory[i].slot and inventory[i].slot > maxSlot then maxSlot = inventory[i].slot end end
-            table.insert(inventory, {name = itemName, count = amount, slot = maxSlot + 1})
+        if not isItemList(inventory) then
+            inventory[itemName] = (tonumber(inventory[itemName]) or 0) + amount
+        else
+            local found = false
+            for i=1, #inventory do
+                if inventory[i].name == itemName then inventory[i].count = (inventory[i].count or 0) + amount; found = true; break end
+            end
+            if not found then
+                local maxSlot = 0
+                for i=1, #inventory do if inventory[i].slot and inventory[i].slot > maxSlot then maxSlot = inventory[i].slot end end
+                table.insert(inventory, {name = itemName, count = amount, slot = maxSlot + 1})
+            end
         end
         MySQL.Async.execute('UPDATE ' .. usersTable .. ' SET inventory = ? WHERE ' .. idCol .. ' = ?', {json.encode(inventory), identifier})
         local adminName = GetFormattedName(source)
@@ -1788,7 +1865,7 @@ AddEventHandler('esx_adminsystem:menu:offlineRemoveItem', function(identifier, i
     if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or type(itemName) ~= 'string' or not itemName:match('^[%w_%-]+$') or #identifier > 255 then return end
     if isOnlineIdentifier(identifier) then return end
     amount = positiveAmount(amount)
-    if not amount then return end
+    if not amount or not canActOnOffline(source, identifier) then return end
     local usersTable = Framework.GetUsersTable()
     local idCol = Framework.GetIdentifierColumn()
     MySQL.Async.fetchAll('SELECT inventory FROM ' .. usersTable .. ' WHERE ' .. idCol .. ' = ?', {identifier}, function(rows)
@@ -1799,11 +1876,19 @@ AddEventHandler('esx_adminsystem:menu:offlineRemoveItem', function(identifier, i
             if ok and type(parsed) == 'table' then inventory = parsed end
         end
         local found = false
-        for i=1, #inventory do
-            if inventory[i].name == itemName then
-                inventory[i].count = math.max(0, (inventory[i].count or 0) - amount)
-                if inventory[i].count == 0 then table.remove(inventory, i) end
-                found = true; break
+        if not isItemList(inventory) then
+            local count = tonumber(inventory[itemName])
+            if count then
+                inventory[itemName] = count > amount and count - amount or nil
+                found = true
+            end
+        else
+            for i=1, #inventory do
+                if inventory[i].name == itemName then
+                    inventory[i].count = math.max(0, (inventory[i].count or 0) - amount)
+                    if inventory[i].count == 0 then table.remove(inventory, i) end
+                    found = true; break
+                end
             end
         end
         if not found then return SendNotification(source, 'error', locale('offline_item_not_found')) end
@@ -1828,11 +1913,8 @@ AddEventHandler('esx_adminsystem:menu:offlineSpawnVehicle', function(identifier,
     end
     plate = validPlate(plate)
     if not plate then return end
-    local vehTable = Framework.GetVehiclesTable()
-    local ownerCol = Framework.GetVehicleOwnerColumn()
     if Framework.Name == 'esx' then
-        local vehicleProps = { model = GetHashKey(vehicleModel), plate = plate }
-        MySQL.Async.execute('INSERT INTO ' .. vehTable .. ' (' .. ownerCol .. ', plate, vehicle) VALUES (?, ?, ?)', { identifier, plate, json.encode(vehicleProps) })
+        if not insertEsxVehicle(identifier, vehicleModel, plate) then return SendNotification(source, 'error', locale('plate_in_use', plate)) end
     else
         MySQL.Async.fetchAll('SELECT license FROM players WHERE citizenid = ?', {identifier}, function(rows)
             local licenseStr = nil
@@ -1860,6 +1942,7 @@ AddEventHandler('esx_adminsystem:menu:offlineSetPos', function(identifier, coord
     if isOnlineIdentifier(identifier) then return end
     local x, y, z = tonumber(coords.x), tonumber(coords.y), tonumber(coords.z)
     if not x or not y or not z or math.abs(x) > 10000 or math.abs(y) > 10000 or math.abs(z) > 2000 then return end
+    if not canActOnOffline(source, identifier) then return end
     local posString = json.encode({ x = x, y = y, z = z })
     local usersTable = Framework.GetUsersTable()
     local idCol = Framework.GetIdentifierColumn()
@@ -1878,6 +1961,7 @@ AddEventHandler('esx_adminsystem:menu:offlineBan', function(identifier, reason, 
     duration = tonumber(duration)
     if not reason or not duration or duration < 0 or duration > 315360000 or duration ~= math.floor(duration) then return end
     local adminName = GetFormattedName(source)
+    if not canActOnOffline(source, identifier) then return end
     local adminIdentifier = Framework.GetIdentifier(source) or 'unknown'
     local stable = offlineBanIdentifier(identifier)
     local expire = duration > 0 and (os.time() + duration) or 0
@@ -1901,6 +1985,7 @@ AddEventHandler('esx_adminsystem:menu:offlineWarn', function(identifier, reason)
     if isOnlineIdentifier(identifier) then return end
     reason = validText(reason, 500)
     if not reason then return end
+    if not canActOnOffline(source, identifier) then return end
     local adminName = GetFormattedName(source)
     MySQL.Async.execute('INSERT INTO admin_warnings (target_identifier, target_name, admin_name, reason) VALUES (?, ?, ?, ?)', {
         identifier, 'Offline Player', adminName, reason
@@ -1932,7 +2017,7 @@ AddEventHandler('esx_adminsystem:menu:manageResource', function(name, action)
     local source = source
     if not HasPermission(source, 'manage_resources') then return end
     if type(name) ~= 'string' or not name:match('^[%w_.%-]+$') or #name > 64 or GetResourceState(name) == 'missing' then return end
-    if name == 'esx_adminsystem' or name == 'es_extended' or name == 'oxmysql' or name == 'ox_lib' then return end
+    if name == GetCurrentResourceName() or name == 'esx_adminsystem' or name == 'es_extended' or name == 'oxmysql' or name == 'ox_lib' then return end
     if action ~= 'start' and action ~= 'stop' and action ~= 'restart' then return end
     if action == 'start' then ExecuteCommand('start ' .. name)
     elseif action == 'stop' then ExecuteCommand('stop ' .. name)

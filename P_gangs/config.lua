@@ -24,8 +24,22 @@ Config.AdminGroups = {
     servermanager = true,
     generalmanager = true,
     founder = true,
-    god = true
+    god = true,
+    -- Alternative names used by the admin system.
+    seniorhelper = true,
+    headhelper = true,
+    senioradmin = true,
+    developer = true,
+    management = true,
+    managers = true,
+    leaddeveloper = true,
+    gamemaster = true,
+    owner = true,
+    coowner = true
 }
+
+-- Admin system resource(s) asked for a player's rank (export GetPlayerGroup).
+Config.AdminResources = { 'P_adminsystem', 'esx_adminsystem' }
 
 Config.AdminIdentifiers = {}
 

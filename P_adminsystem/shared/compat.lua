@@ -4,12 +4,21 @@ Locales = Locales or {}
 local actualESX
 local fallbackESX = {}
 
+-- Functions that come from another resource (such as the ESX shared object) are
+-- funcref tables with a __call metamethod, so type() reports them as 'table'.
+function AdminSystem.IsCallable(value)
+    if type(value) == 'function' then return true end
+    if type(value) ~= 'table' then return false end
+    local mt = getmetatable(value)
+    return type(mt) == 'table' and type(mt.__call) == 'function'
+end
+
 local function exportESX()
     if GetResourceState('es_extended') ~= 'started' then return nil end
     local ok, object = pcall(function() return exports['es_extended']:getSharedObject() end)
     if ok and type(object) == 'table' then
-        if IsDuplicityVersion() and type(object.GetPlayerFromId) == 'function' then return object end
-        if not IsDuplicityVersion() and (type(object.GetPlayerData) == 'function' or type(object.TriggerServerCallback) == 'function') then return object end
+        if IsDuplicityVersion() and AdminSystem.IsCallable(object.GetPlayerFromId) then return object end
+        if not IsDuplicityVersion() and (AdminSystem.IsCallable(object.GetPlayerData) or AdminSystem.IsCallable(object.TriggerServerCallback)) then return object end
     end
     return nil
 end
@@ -17,7 +26,7 @@ end
 function AdminSystem.RefreshESX()
     local object = exportESX()
     if object then actualESX = object end
-    if not actualESX and type(rawget(_G, 'ESX')) == 'table' and type(ESX.GetPlayerFromId) == 'function' and ESX ~= fallbackESX then
+    if not actualESX and type(rawget(_G, 'ESX')) == 'table' and AdminSystem.IsCallable(ESX.GetPlayerFromId) and ESX ~= fallbackESX then
         actualESX = ESX
     end
     ESX = actualESX or fallbackESX
@@ -134,7 +143,7 @@ function AdminSystem.GetPlayer(source)
     source = tonumber(source)
     if not source or source <= 0 then return nil end
     local object = AdminSystem.GetESX()
-    if object and type(object.GetPlayerFromId) == 'function' then
+    if object and AdminSystem.IsCallable(object.GetPlayerFromId) then
         return object.GetPlayerFromId(source)
     end
     return AdminSystem.GetNativePlayer(source)

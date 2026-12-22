@@ -23,6 +23,7 @@ local function getPlayerObject(src)
 end
 
 local hasCitizenidColumn = false
+local hasUsersIdColumn = false
 
 local function trim(s)
     return tostring(s or ''):match('^%s*(.-)%s*$') or ''
@@ -36,7 +37,7 @@ local function getGroup(xPlayer)
         if ok and group then return tostring(group) end
     end
     if xPlayer.get then
-        local ok, group = pcall(xPlayer.get, xPlayer, 'group')
+        local ok, group = pcall(xPlayer.get, 'group')
         if ok and group then return tostring(group) end
     end
     return nil
@@ -51,9 +52,9 @@ local function playerIdentifier(xPlayer)
     end
     if xPlayer.citizenid then return xPlayer.citizenid end
     if xPlayer.get then
-        local ok, value = pcall(xPlayer.get, xPlayer, 'citizenid')
+        local ok, value = pcall(xPlayer.get, 'citizenid')
         if ok and value then return value end
-        local ok2, value2 = pcall(xPlayer.get, xPlayer, 'identifier')
+        local ok2, value2 = pcall(xPlayer.get, 'identifier')
         if ok2 and value2 then return value2 end
     end
     return nil
@@ -148,6 +149,17 @@ local function isAdminGroup(group)
     return false
 end
 
+-- Ranks granted through the admin system (e.g. /addadmin) are not always the ESX group.
+local function adminSystemGroup(src)
+    for _, resource in ipairs(Config.AdminResources or {}) do
+        if GetResourceState(resource) == 'started' then
+            local ok, group = pcall(function() return exports[resource]:GetPlayerGroup(src) end)
+            if ok and type(group) == 'string' then return group end
+        end
+    end
+    return nil
+end
+
 local function isAdmin(src)
     local adminAces = { 'fxgangs.admin', 'admin', 'command', 'command.add_ace', 'command.add_principal' }
     for _, ace in ipairs(adminAces) do
@@ -162,6 +174,7 @@ local function isAdmin(src)
     end
     if identifier and dbAdmins[identifier] then return true end
     if identifier and dbAdmins[normalizeIdentifier(identifier)] then return true end
+    if isAdminGroup(adminSystemGroup(src)) then return true end
     local xPlayer = getPlayerObject(src)
     if not xPlayer then return false end
     local group = getGroup(xPlayer)
@@ -345,11 +358,13 @@ findPlayerGang = function(identifier, cb)
         local bossRankName = bossRankOf(memberGang)
         local hasBossRank = string.lower(tostring(memberGang.gang_rank or '')) == string.lower(bossRankName)
         local bossIdentifier = memberGang.boss_identifier
-        local isBoss = hasBossRank and (
-            not bossIdentifier
-            or trim(tostring(bossIdentifier)) == ''
-            or sameIdentifier(identifier, bossIdentifier)
-        )
+        -- The assigned boss is the boss even if their member rank differs; without one, the boss rank decides.
+        local isBoss
+        if bossIdentifier and trim(tostring(bossIdentifier)) ~= '' then
+            isBoss = sameIdentifier(identifier, bossIdentifier)
+        else
+            isBoss = hasBossRank
+        end
         cb(memberGang, memberGang.gang_rank, true, isBoss)
     end
 
@@ -416,7 +431,7 @@ end
 
 local function getCash(src, xPlayer)
     if xPlayer and xPlayer.getAccount then
-        local ok, account = pcall(xPlayer.getAccount, xPlayer, 'money')
+        local ok, account = pcall(xPlayer.getAccount, 'money')
         if ok and account then return tonumber(account.money) or 0 end
     end
     return invItemCount(src, 'money')
@@ -469,6 +484,31 @@ local function registerGangStash(gangId, gangName)
         )
     end)
 end
+
+local stashGrants = {}
+
+local function grantStash(src, stashId)
+    stashGrants[src] = { id = stashId, expires = GetGameTimer() + 10000 }
+end
+
+-- Registered stashes have no owner, so without this any client could open any gang stash by id.
+local function protectStashes()
+    if GetResourceState('ox_inventory') ~= 'started' then return end
+    local ok, err = pcall(function()
+        exports.ox_inventory:registerHook('openInventory', function(payload)
+            local grant = stashGrants[payload.source]
+            if grant and grant.id == payload.inventoryId and grant.expires > GetGameTimer() then return end
+            if isAdmin(payload.source) then return end
+            return false
+        end, { inventoryFilter = { '^gang_locker_%d+$', '^gang_stash_%d+$' } })
+    end)
+    if not ok then print(('[P-gang] Could not protect gang stashes: %s'):format(tostring(err))) end
+end
+
+protectStashes()
+AddEventHandler('onResourceStart', function(resource)
+    if resource == 'ox_inventory' then SetTimeout(1000, protectStashes) end
+end)
 
 sendGangSpotsTo = function(targetSrc, gangRow, isBoss, rank)
     if not targetSrc or not gangRow then return end
@@ -711,7 +751,7 @@ local function sendF5Info(actorSrc, targetSrc, gangName)
             payload.escorted = st.escortedBy ~= nil
             payload.blindfolded = st.blindfolded == true
             payload.handsUp = st.handsUp == true
-            payload.inVehicle = pedTarget ~= 0 and GetPedInVehicle(pedTarget, false) ~= 0
+            payload.inVehicle = pedTarget ~= 0 and GetVehiclePedIsIn(pedTarget, false) ~= 0
         end
     end
     TriggerClientEvent('fxgangs:client:f5Info', actorSrc, payload)
@@ -719,24 +759,24 @@ end
 
 local function f5FindVehicleNear(coords, radius)
     local ok, vehicles = pcall(function() return GetAllVehicles() end)
-    if not ok or not vehicles then return nil, nil end
+    if not ok or not vehicles then return nil end
 
-    local bestVehicle, bestSeat, bestDist = nil, nil, radius
+    local bestVehicle, bestDist = nil, radius
     for _, vehicle in ipairs(vehicles) do
         if DoesEntityExist(vehicle) then
             local dist = #(GetEntityCoords(vehicle) - coords)
             if dist < bestDist then
-                local maxPassengers = GetVehicleMaxNumberOfPassengers(vehicle)
-                for seat = 0, maxPassengers - 1 do
-                    if IsVehicleSeatFree(vehicle, seat) then
-                        bestVehicle, bestSeat, bestDist = vehicle, seat, dist
+                -- Seat counts are client-only natives; the target's client picks the actual seat.
+                for seat = 0, 2 do
+                    if GetPedInVehicleSeat(vehicle, seat) == 0 then
+                        bestVehicle, bestDist = vehicle, dist
                         break
                     end
                 end
             end
         end
     end
-    return bestVehicle, bestSeat
+    return bestVehicle
 end
 
 RegisterNetEvent('fxgangs:server:f5Info', function(targetSrc)
@@ -765,6 +805,18 @@ RegisterNetEvent('fxgangs:server:f5Action', function(action, targetSrc)
     action = tostring(action or '')
     targetSrc = tonumber(targetSrc) or 0
 
+    -- Sent by an escorted player's client when the escorter disappears, so no gang is required.
+    if action == 'escortRelease' then
+        local st = f5State[src]
+        if st and st.escortedBy then
+            local escorter = st.escortedBy
+            st.escortedBy = nil
+            TriggerClientEvent('fxgangs:client:f5Escort', src, nil)
+            notify(escorter, 'Your escort ended.', 'inform')
+        end
+        return
+    end
+
     local xPlayer = getPlayerObject(src)
     local identifier = identifierForSource(src)
     if not identifier then return end
@@ -787,14 +839,8 @@ RegisterNetEvent('fxgangs:server:f5Action', function(action, targetSrc)
             return
         end
 
-        if action == 'escortRelease' then
-            local st = f5StateOf(src)
-            if st.escortedBy then
-                local escorter = st.escortedBy
-                st.escortedBy = nil
-                TriggerClientEvent('fxgangs:client:f5Escort', src, nil)
-                notify(escorter, 'Your escort ended.', 'inform')
-            end
+        if f5StateOf(src).cuffed then
+            notify(src, 'You cannot do that while handcuffed.', 'error')
             return
         end
 
@@ -810,7 +856,7 @@ RegisterNetEvent('fxgangs:server:f5Action', function(action, targetSrc)
         local xTarget = getPlayerObject(targetSrc)
 
         local pedTarget = GetPlayerPed(targetSrc)
-        if pedTarget == 0 or IsEntityDead(pedTarget) then
+        if pedTarget == 0 or GetEntityHealth(pedTarget) <= 0 then
             notify(src, 'Target is unavailable.', 'error')
             return
         end
@@ -914,18 +960,18 @@ RegisterNetEvent('fxgangs:server:f5Action', function(action, targetSrc)
                 notify(src, 'Handcuff the target first.', 'error')
                 return
             end
-            if GetPedInVehicle(pedTarget, false) ~= 0 then
+            if GetVehiclePedIsIn(pedTarget, false) ~= 0 then
                 notify(src, 'Target is already in a vehicle.', 'error')
                 return
             end
-            local vehicle, seat = f5FindVehicleNear(GetEntityCoords(pedTarget), 6.0)
-            if not vehicle or not seat then
+            local vehicle = f5FindVehicleNear(GetEntityCoords(pedTarget), 6.0)
+            if not vehicle then
                 notify(src, 'No vehicle with a free seat nearby.', 'error')
                 return
             end
             st.escortedBy = nil
             TriggerClientEvent('fxgangs:client:f5Escort', targetSrc, nil)
-            TriggerClientEvent('fxgangs:client:f5EnterVehicle', targetSrc, NetworkGetNetworkIdFromEntity(vehicle), seat)
+            TriggerClientEvent('fxgangs:client:f5EnterVehicle', targetSrc, NetworkGetNetworkIdFromEntity(vehicle))
             notify(src, ('%s was put in the vehicle.'):format(targetName), 'success')
 
         elseif action == 'vehicleOut' then
@@ -933,7 +979,7 @@ RegisterNetEvent('fxgangs:server:f5Action', function(action, targetSrc)
                 notify(src, 'Handcuff the target first.', 'error')
                 return
             end
-            if GetPedInVehicle(pedTarget, false) == 0 then
+            if GetVehiclePedIsIn(pedTarget, false) == 0 then
                 notify(src, 'Target is not in a vehicle.', 'error')
                 return
             end
@@ -957,24 +1003,29 @@ local function sendBossData(src, gangId)
         local gangRow = rows[1]
 
         MySQL.query('SELECT * FROM gang_members WHERE gang_id = ? ORDER BY id ASC', { gangId }, function(memberRows)
-            local members = {
-                {
-                    identifier = gangRow.boss_identifier,
-                    name = gangRow.boss_name or gangRow.boss_identifier,
+            local members = {}
+            local bossIdentifier = trim(tostring(gangRow.boss_identifier or ''))
+            if bossIdentifier ~= '' then
+                members[1] = {
+                    identifier = bossIdentifier,
+                    name = gangRow.boss_name or bossIdentifier,
                     rank = bossRankOf(gangRow),
-                    online = findSourceByIdentifier(gangRow.boss_identifier) ~= nil,
+                    online = findSourceByIdentifier(bossIdentifier) ~= nil,
                     isBoss = true
                 }
-            }
+            end
             if memberRows then
                 for i = 1, #memberRows do
-                    members[#members + 1] = {
-                        identifier = memberRows[i].identifier,
-                        name = memberRows[i].player_name or memberRows[i].identifier,
-                        rank = memberRows[i].gang_rank,
-                        online = findSourceByIdentifier(memberRows[i].identifier) ~= nil,
-                        isBoss = false
-                    }
+                    -- The boss has a member row too and is already listed above.
+                    if bossIdentifier == '' or not sameIdentifier(memberRows[i].identifier, bossIdentifier) then
+                        members[#members + 1] = {
+                            identifier = memberRows[i].identifier,
+                            name = memberRows[i].player_name or memberRows[i].identifier,
+                            rank = memberRows[i].gang_rank,
+                            online = findSourceByIdentifier(memberRows[i].identifier) ~= nil,
+                            isBoss = false
+                        }
+                    end
                 end
             end
 
@@ -983,7 +1034,7 @@ local function sendBossData(src, gangId)
                 rankNames[#rankNames + 1] = rank.name
             end
 
-            MySQL.query('SELECT plate, label, stored FROM gang_vehicles WHERE gang_id = ? ORDER BY id ASC', { gangId }, function(vehicleRows)
+            MySQL.query('SELECT plate, label, `stored` FROM gang_vehicles WHERE gang_id = ? ORDER BY id ASC', { gangId }, function(vehicleRows)
                 local vehicles = {}
                 if vehicleRows then
                     for i = 1, #vehicleRows do
@@ -1011,7 +1062,7 @@ end
 
 local function sendGarageData(src, gangRow)
     local spots = decodeSpots(gangRow.locations)
-    MySQL.query('SELECT plate, label, stored FROM gang_vehicles WHERE gang_id = ? ORDER BY id ASC', { gangRow.id }, function(rows)
+    MySQL.query('SELECT plate, label, `stored` FROM gang_vehicles WHERE gang_id = ? ORDER BY id ASC', { gangRow.id }, function(rows)
         local vehicles = {}
         if rows then
             for i = 1, #rows do
@@ -1035,7 +1086,7 @@ end
 local function ensureColumn(tableName, columnName, definition, done)
     MySQL.query("SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?", { tableName, columnName }, function(rows)
         if rows and rows[1] and tonumber(rows[1].c) == 0 then
-            MySQL.query(('ALTER TABLE %s ADD COLUMN %s %s'):format(tableName, columnName, definition), {}, function()
+            MySQL.query(('ALTER TABLE %s ADD COLUMN `%s` %s'):format(tableName, columnName, definition), {}, function()
                 print(('[P-gang] %s.%s column added (schema repair).'):format(tableName, columnName))
                 if done then done() end
             end)
@@ -1097,11 +1148,13 @@ local function repairTable(tableName, columns, indexes, done)
 end
 
 MySQL.ready(function()
-    if ESX then
-        MySQL.query("SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'citizenid'", {}, function(rows)
-            hasCitizenidColumn = rows and rows[1] and tonumber(rows[1].c) > 0 or false
-        end)
-    end
+    MySQL.query("SELECT COLUMN_NAME AS name FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME IN ('id', 'citizenid')", {}, function(rows)
+        for _, row in ipairs(rows or {}) do
+            local name = string.lower(tostring(row.name))
+            if name == 'citizenid' then hasCitizenidColumn = true end
+            if name == 'id' then hasUsersIdColumn = true end
+        end
+    end)
 
     MySQL.query([[
         CREATE TABLE IF NOT EXISTS gangs (
@@ -1249,7 +1302,7 @@ MySQL.ready(function()
             model BIGINT NOT NULL DEFAULT 0,
             label VARCHAR(64) DEFAULT NULL,
             props LONGTEXT DEFAULT NULL,
-            stored TINYINT NOT NULL DEFAULT 1,
+            `stored` TINYINT NOT NULL DEFAULT 1,
             PRIMARY KEY (id),
             UNIQUE KEY idx_gang_plate (gang_id, plate),
             KEY idx_vehicles_gang (gang_id)
@@ -1289,15 +1342,19 @@ RegisterCommand('gangs', function(source)
     if not source or source == 0 then return end
 
     if not isAdmin(source) then
-        local deniedGroup = getGroup(getPlayerObject(source)) or 'none'
+        local deniedGroup = adminSystemGroup(source) or getGroup(getPlayerObject(source)) or 'none'
         notify(source, ('No permission to open the gang admin panel. Your group: %s'):format(deniedGroup), 'error')
         return
     end
 
-    local xPlayer = getPlayerObject(source)
+    local group = adminSystemGroup(source)
+    if not isAdminGroup(group) then
+        local xPlayer = getPlayerObject(source)
+        group = (xPlayer and getGroup(xPlayer)) or 'admin'
+    end
     TriggerClientEvent('fxgangs:client:openUI', source, {
         name = nameForSource(source) or 'Admin',
-        group = (xPlayer and getGroup(xPlayer)) or 'admin'
+        group = group
     })
 end, false)
 
@@ -1405,9 +1462,9 @@ local function resolvePlayer(input, cb)
             if xPlayer.citizenid then candidates[#candidates + 1] = tostring(xPlayer.citizenid) end
             if xPlayer.dbhId then candidates[#candidates + 1] = tostring(xPlayer.dbhId) end
             if xPlayer.get then
-                local ok, cid = pcall(xPlayer.get, xPlayer, 'citizenid')
+                local ok, cid = pcall(xPlayer.get, 'citizenid')
                 if ok and cid then candidates[#candidates + 1] = tostring(cid) end
-                local ok2, dbid = pcall(xPlayer.get, xPlayer, 'id')
+                local ok2, dbid = pcall(xPlayer.get, 'id')
                 if ok2 and dbid then candidates[#candidates + 1] = tostring(dbid) end
             end
 
@@ -1417,7 +1474,7 @@ local function resolvePlayer(input, cb)
         end
     end
 
-    if serverId then
+    if serverId and hasUsersIdColumn then
         queryUser('id = ?', serverId, function(boss)
             if boss then return cb(boss) end
             stepDbIdentifier()
@@ -1838,14 +1895,18 @@ RegisterNetEvent('fxgangs:server:deleteGang', function(gangId)
     gangId = tonumber(gangId)
     if not gangId then return end
 
-    MySQL.query('SELECT * FROM gangs WHERE id = ? LIMIT 1', { gangId }, function(rows)
-        if rows and rows[1] then
-            broadcastGangBlip(rows[1], true)
-        end
+    MySQL.query('SELECT boss_identifier AS identifier FROM gangs WHERE id = ? UNION SELECT identifier FROM gang_members WHERE gang_id = ?', { gangId, gangId }, function(people)
         MySQL.update('DELETE FROM gang_members WHERE gang_id = ?', { gangId }, function()
             MySQL.update('DELETE FROM gang_vehicles WHERE gang_id = ?', { gangId }, function()
                 MySQL.update('DELETE FROM gang_outfits WHERE gang_id = ?', { gangId }, function()
                     MySQL.update('DELETE FROM gangs WHERE id = ?', { gangId }, function()
+                        for _, person in ipairs(people or {}) do
+                            local targetSrc = person.identifier ~= '' and findSourceByIdentifier(person.identifier)
+                            if targetSrc then
+                                memberGangCache[targetSrc] = nil
+                                clearGangClient(targetSrc)
+                            end
+                        end
                         notify(src, 'Gang deleted.', 'success')
                         sendGangs(src)
                     end)
@@ -1973,7 +2034,12 @@ RegisterNetEvent('fxgangs:server:bossWithdraw', function(amount)
             notify(src, 'The gang fund does not have enough money.', 'error')
             return
         end
-        MySQL.update('UPDATE gangs SET fund = COALESCE(fund, 0) - ? WHERE id = ?', { amount, gangRow.id }, function()
+        -- The condition stops two quick withdrawals from taking the fund below zero.
+        MySQL.update('UPDATE gangs SET fund = COALESCE(fund, 0) - ? WHERE id = ? AND COALESCE(fund, 0) >= ?', { amount, gangRow.id, amount }, function(affected)
+            if not affected or affected == 0 then
+                notify(src, 'The gang fund does not have enough money.', 'error')
+                return
+            end
             addCash(src, xPlayer, amount)
             notify(src, ('Withdrew $%d from the gang fund.'):format(amount), 'success')
             sendBossData(src, gangRow.id)
@@ -2062,6 +2128,7 @@ RegisterNetEvent('fxgangs:server:lockerOpen', function()
             return
         end
         registerGangStash(gangRow.id, gangRow.name)
+        grantStash(src, 'gang_locker_' .. gangRow.id)
         TriggerClientEvent('fxgangs:client:openLockerInventory', src, 'gang_locker_' .. gangRow.id)
     end)
 end)
@@ -2109,10 +2176,22 @@ RegisterNetEvent('fxgangs:server:garageStore', function(props)
             return
         end
 
+        -- Take plate and model from the vehicle being driven; the client's values cannot be trusted.
+        local ped = GetPlayerPed(src)
+        local vehicle = GetVehiclePedIsIn(ped, false)
+        if vehicle == 0 or GetPedInVehicleSeat(vehicle, -1) ~= ped then
+            notify(src, 'You must be driving the vehicle.', 'error')
+            return
+        end
+        plate = trim(string.upper(GetVehicleNumberPlateText(vehicle)))
+        model = GetEntityModel(vehicle)
+        props.plate, props.model = plate, model
+        if plate == '' or model == 0 then return end
+
         MySQL.query([[
-            INSERT INTO gang_vehicles (gang_id, plate, model, label, props, stored)
+            INSERT INTO gang_vehicles (gang_id, plate, model, label, props, `stored`)
             VALUES (?, ?, ?, ?, ?, 1)
-            ON DUPLICATE KEY UPDATE model = VALUES(model), label = VALUES(label), props = VALUES(props), stored = 1
+            ON DUPLICATE KEY UPDATE model = VALUES(model), label = VALUES(label), props = VALUES(props), `stored` = 1
         ]], { gangRow.id, plate, model, trim(tostring(props.label or plate)):sub(1, 64), json.encode(props) }, function()
             notify(src, ('Vehicle "%s" stored in the gang garage.'):format(plate), 'success')
             TriggerClientEvent('fxgangs:client:vehicleStored', src, plate)
@@ -2134,6 +2213,10 @@ RegisterNetEvent('fxgangs:server:garageRetrieve', function(plate)
             notify(src, 'The gang garage location is not set.', 'error')
             return
         end
+        if not playerNearSpot(src, spot, 15.0) then
+            notify(src, 'You are not at the gang garage.', 'error')
+            return
+        end
 
         MySQL.query('SELECT * FROM gang_vehicles WHERE gang_id = ? AND plate = ? LIMIT 1', { gangRow.id, plate }, function(rows)
             if not rows or not rows[1] or tonumber(rows[1].stored) ~= 1 then
@@ -2141,7 +2224,9 @@ RegisterNetEvent('fxgangs:server:garageRetrieve', function(plate)
                 return
             end
 
-            MySQL.update('UPDATE gang_vehicles SET stored = 0 WHERE gang_id = ? AND plate = ?', { gangRow.id, plate }, function()
+            -- Only one request can take the vehicle out, even if several arrive at once.
+            MySQL.update('UPDATE gang_vehicles SET `stored` = 0 WHERE gang_id = ? AND plate = ? AND `stored` = 1', { gangRow.id, plate }, function(affected)
+                if not affected or affected == 0 then return end
                 TriggerClientEvent('fxgangs:client:spawnVehicle', src, {
                     plate = rows[1].plate,
                     model = tonumber(rows[1].model) or 0,
@@ -2343,7 +2428,7 @@ RegisterNetEvent('fxgangs:server:bossRespawnVehicle', function(plate)
     withPlayerGang(src, function(gangRow, rank, isMember, isBoss, identifier, xPlayer)
         if not gangRow or not isBoss then return end
 
-        MySQL.query('SELECT stored FROM gang_vehicles WHERE gang_id = ? AND plate = ? LIMIT 1', { gangRow.id, plate }, function(rows)
+        MySQL.query('SELECT `stored` FROM gang_vehicles WHERE gang_id = ? AND plate = ? LIMIT 1', { gangRow.id, plate }, function(rows)
             if not rows or not rows[1] then
                 notify(src, 'Vehicle not found.', 'error')
                 return
@@ -2384,8 +2469,9 @@ RegisterNetEvent('fxgangs:server:bossRespawnVehicle', function(plate)
                 DeleteEntity(foundVehicle)
             end
 
-            removeCash(src, xPlayer, 500)
-            MySQL.update('UPDATE gang_vehicles SET stored = 1 WHERE gang_id = ? AND plate = ?', { gangRow.id, plate }, function()
+            MySQL.update('UPDATE gang_vehicles SET `stored` = 1 WHERE gang_id = ? AND plate = ? AND `stored` = 0', { gangRow.id, plate }, function(affected)
+                if not affected or affected == 0 then return end
+                removeCash(src, xPlayer, 500)
                 notify(src, ('Vehicle "%s" respawned to the garage ($500).'):format(plate), 'success')
                 sendBossData(src, gangRow.id)
             end)
@@ -2437,9 +2523,9 @@ RegisterNetEvent('fxgangs:server:setGangCar', function(gangInput, props)
 
         local stored = insideGarage and 1 or 0
         MySQL.query([[
-            INSERT INTO gang_vehicles (gang_id, plate, model, label, props, stored)
+            INSERT INTO gang_vehicles (gang_id, plate, model, label, props, `stored`)
             VALUES (?, ?, ?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE model = VALUES(model), label = VALUES(label), props = VALUES(props), stored = VALUES(stored)
+            ON DUPLICATE KEY UPDATE model = VALUES(model), label = VALUES(label), props = VALUES(props), `stored` = VALUES(`stored`)
         ]], { gangRow.id, plate, model, trim(tostring(props.label or plate)):sub(1, 64), json.encode(props), stored }, function()
             if insideGarage then
                 TriggerClientEvent('fxgangs:client:vehicleStored', src, plate)
@@ -2483,32 +2569,58 @@ RegisterNetEvent('fxgangs:server:stashOpen', function()
             return
         end
         registerGangStash(gangRow.id, gangRow.name)
+        grantStash(src, 'gang_stash_' .. gangRow.id)
         TriggerClientEvent('fxgangs:client:openStashInventory', src, 'gang_stash_' .. gangRow.id)
     end)
 end)
 
 local function serverItemExists(itemName)
-    if ESX and ESX.Items and next(ESX.Items) ~= nil then
-        return ESX.Items[itemName] ~= nil
-    end
     if GetResourceState('ox_inventory') == 'started' then
-        local ok, items = pcall(function()
-            return exports.ox_inventory:Items()
-        end)
-        if ok and type(items) == 'table' then
-            return items[itemName] ~= nil
-        end
+        local ok, item = pcall(function() return exports.ox_inventory:Items(itemName) end)
+        if ok then return item ~= nil and item ~= false end
+    end
+    -- ESX.Items on the shared object is a snapshot taken at start, so ask for the current list.
+    local items
+    if ESX and ESX.GetItems then
+        local ok, result = pcall(ESX.GetItems)
+        if ok then items = result end
+    end
+    if type(items) == 'table' and next(items) ~= nil then
+        return items[itemName] ~= nil
     end
     return true
+end
+
+local function canCarry(src, xPlayer, item, count)
+    if GetResourceState('ox_inventory') == 'started' then
+        local ok, result = pcall(function() return exports.ox_inventory:CanCarryItem(src, item, count) end)
+        if ok then return result and true or false end
+    end
+    if xPlayer and xPlayer.canCarryItem then
+        local ok, result = pcall(xPlayer.canCarryItem, item, count)
+        if ok then return result ~= false end
+    end
+    return true
+end
+
+local function addItem(src, xPlayer, item, count)
+    if xPlayer and xPlayer.addInventoryItem then
+        xPlayer.addInventoryItem(item, count)
+    elseif GetResourceState('ox_inventory') == 'started' then
+        pcall(function() exports.ox_inventory:AddItem(src, item, count) end)
+    end
 end
 
 local function sendCraftData(src, gangRow, xPlayer)
     local inventory = {}
     if xPlayer and xPlayer.getInventory then
-        local ok, inv = pcall(xPlayer.getInventory, xPlayer)
+        local ok, inv = pcall(xPlayer.getInventory)
         if ok and type(inv) == 'table' then
-            for i = 1, #inv do
-                inventory[inv[i].name] = tonumber(inv[i].count) or 0
+            -- ox_inventory returns one entry per slot, so add the counts up.
+            for _, entry in pairs(inv) do
+                if type(entry) == 'table' and entry.name then
+                    inventory[entry.name] = (inventory[entry.name] or 0) + (tonumber(entry.count) or 0)
+                end
             end
         end
     end
@@ -2600,13 +2712,15 @@ RegisterNetEvent('fxgangs:server:craftItem', function(recipeIndex)
             end
         end
         local outputCount = tonumber(recipe.output.count) or 1
-        if xPlayer and xPlayer.addInventoryItem then
-            xPlayer.addInventoryItem(recipe.output.item, outputCount)
-        elseif GetResourceState('ox_inventory') == 'started' then
-            pcall(function()
-                exports.ox_inventory:AddItem(src, recipe.output.item, outputCount)
-            end)
+        -- Checked after removing the inputs so that their weight is already free.
+        if not canCarry(src, xPlayer, recipe.output.item, outputCount) then
+            for _, input in ipairs(recipe.inputs or {}) do
+                addItem(src, xPlayer, input.item, tonumber(input.count) or 1)
+            end
+            notify(src, 'You cannot carry the crafted item.', 'error')
+            return
         end
+        addItem(src, xPlayer, recipe.output.item, outputCount)
 
         notify(src, ('Crafted %s x%d.'):format(recipe.output.item, tonumber(recipe.output.count) or 1), 'success')
         sendCraftData(src, gangRow, xPlayer)

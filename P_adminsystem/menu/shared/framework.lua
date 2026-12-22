@@ -201,7 +201,7 @@ if IsDuplicityVersion() then
     function Framework.GetAllPlayers()
         if Framework.Name == 'standalone' then return ESX.GetExtendedPlayers() end
         if Framework.Name == 'esx' then
-            if type(ESX.GetExtendedPlayers) == 'function' then return ESX.GetExtendedPlayers() end
+            if AdminSystem.IsCallable(ESX.GetExtendedPlayers) then return ESX.GetExtendedPlayers() end
             local players = {}
             for _, id in ipairs(AdminSystem.GetPlayerIds()) do
                 local player = ESX.GetPlayerFromId(id)

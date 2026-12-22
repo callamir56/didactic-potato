@@ -569,7 +569,16 @@ RegisterNetEvent('fxgangs:client:f5Search', function(targetSrc)
     exports.ox_inventory:openInventory('player', targetSrc)
 end)
 
-RegisterNetEvent('fxgangs:client:f5EnterVehicle', function(netId, seat)
+local function freePassengerSeat(vehicle)
+    local maxPassengers = GetVehicleMaxNumberOfPassengers(vehicle)
+    -- Rear seats first, then the front passenger seat.
+    for _, seat in ipairs({ 1, 2, 0, 3, 4, 5, 6 }) do
+        if seat < maxPassengers and IsVehicleSeatFree(vehicle, seat) then return seat end
+    end
+    return nil
+end
+
+RegisterNetEvent('fxgangs:client:f5EnterVehicle', function(netId)
     escorterId = nil
     local ped = PlayerPedId()
     CreateThread(function()
@@ -581,7 +590,12 @@ RegisterNetEvent('fxgangs:client:f5EnterVehicle', function(netId, seat)
             waited = waited + 1
         end
         if vehicle ~= 0 and DoesEntityExist(vehicle) then
-            TaskEnterVehicle(ped, vehicle, 5000, tonumber(seat) or 1, 2.0, 0)
+            local seat = freePassengerSeat(vehicle)
+            if seat then
+                TaskEnterVehicle(ped, vehicle, 5000, seat, 2.0, 0)
+            else
+                showEsxNotification('There is no free seat in that vehicle.', 'error')
+            end
         end
     end)
 end)
@@ -618,7 +632,8 @@ CreateThread(function()
         local ped = PlayerPedId()
 
         if escorterId then
-            local escorterPed = GetPlayerPed(GetPlayerFromServerId(escorterId))
+            local escorterIndex = GetPlayerFromServerId(escorterId)
+            local escorterPed = escorterIndex ~= -1 and GetPlayerPed(escorterIndex) or 0
             if escorterPed ~= 0 and DoesEntityExist(escorterPed) then
                 escortLostSince = nil
                 if not IsEntityAttachedToEntity(ped, escorterPed) then
@@ -869,11 +884,14 @@ RegisterNetEvent('fxgangs:client:craftData', function(data)
 end)
 
 local propSlots = { 0, 1, 2, 6, 7 }
+-- Components 0 (face) and 2 (hair) belong to the character, not to an outfit.
+local clothingComponents = { 1, 3, 4, 5, 6, 7, 8, 9, 10, 11 }
+local civilianOutfit = nil
 
 local function captureOutfit(ped)
     local outfit = { components = {}, props = {} }
 
-    for i = 0, 11 do
+    for _, i in ipairs(clothingComponents) do
         outfit.components[#outfit.components + 1] = {
             component = i,
             drawable = GetPedDrawableVariation(ped, i),
@@ -904,7 +922,8 @@ local function applyOutfit(ped, outfit)
     end
 
     for _, component in ipairs(outfit.components or {}) do
-        if component.component ~= nil then
+        -- Outfits saved earlier may still contain the face and hair.
+        if component.component ~= nil and component.component ~= 0 and component.component ~= 2 then
             SetPedComponentVariation(
                 ped,
                 component.component,
@@ -922,12 +941,22 @@ local function applyOutfit(ped, outfit)
     end
 end
 
-local function defaultOutfit()
-    local components = {}
-    for i = 0, 11 do
-        components[#components + 1] = { component = i, drawable = 0, texture = 0, palette = 0 }
+local function restoreCivilianOutfit()
+    if civilianOutfit then
+        applyOutfit(PlayerPedId(), civilianOutfit)
+        civilianOutfit = nil
+        showEsxNotification('Civilian clothes on.', 'success')
+        return
     end
-    return { components = components, props = {} }
+    -- Nothing was saved this session (e.g. after a resource restart): reload the saved skin.
+    local esx = loadESX()
+    if GetResourceState('esx_skin') == 'started' and esx and esx.TriggerServerCallback then
+        esx.TriggerServerCallback('esx_skin:getPlayerSkin', function(skin)
+            if skin then TriggerEvent('skinchanger:loadSkin', skin) end
+        end)
+    else
+        showEsxNotification('No civilian outfit to restore.', 'error')
+    end
 end
 
 local function openCloakroomMenu(data)
@@ -981,8 +1010,7 @@ local function openCloakroomMenu(data)
         icon = 'fa-solid fa-rotate-left',
         description = 'Remove the gang outfit',
         onSelect = function()
-            applyOutfit(PlayerPedId(), defaultOutfit())
-            showEsxNotification('Civilian clothes on.', 'success')
+            restoreCivilianOutfit()
         end
     }
 
@@ -998,6 +1026,7 @@ RegisterNetEvent('fxgangs:client:cloakroomData', function(data)
 end)
 
 RegisterNetEvent('fxgangs:client:applyOutfit', function(outfit)
+    civilianOutfit = civilianOutfit or captureOutfit(PlayerPedId())
     applyOutfit(PlayerPedId(), outfit)
     showEsxNotification('Gang outfit on.', 'success')
 end)

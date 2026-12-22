@@ -427,13 +427,28 @@ AddEventHandler('esx_adminsystem:clearWeapons', function() RemoveAllPedWeapons(P
 RegisterNetEvent('esx_adminsystem:teleportToWaypoint')
 AddEventHandler('esx_adminsystem:teleportToWaypoint', function()
     local waypoint = GetFirstBlipInfoId(8)
-    if not DoesBlipExist(waypoint) then return end
+    if not DoesBlipExist(waypoint) then return AdminSystem.NotifyPlayer(nil, 'Set a waypoint on the map first.') end
     local coords = GetBlipInfoIdCoord(waypoint)
-    for height = 1, 1000 do
-        local found, z = GetGroundZFor_3dCoord(coords.x, coords.y, height + 0.0, false)
-        if found then
-            SetPedCoordsKeepVehicle(PlayerPedId(), coords.x, coords.y, z)
-            return
-        end
+    local ped = PlayerPedId()
+    local entity = IsPedInAnyVehicle(ped, false) and GetVehiclePedIsIn(ped, false) or ped
+    local start = GetEntityCoords(entity)
+    FreezeEntityPosition(entity, true)
+    -- The ground is only known once the area around the ped has streamed in, so move there first.
+    local found, z = false, 0.0
+    for height = 1000, 0, -50 do
+        SetPedCoordsKeepVehicle(ped, coords.x, coords.y, height + 0.0)
+        RequestCollisionAtCoord(coords.x, coords.y, height + 0.0)
+        local timeout = GetGameTimer() + 500
+        while not HasCollisionLoadedAroundEntity(ped) and GetGameTimer() < timeout do Wait(0) end
+        Wait(0)
+        found, z = GetGroundZFor_3dCoord(coords.x, coords.y, height + 0.0, false)
+        if found then break end
+    end
+    FreezeEntityPosition(entity, false)
+    if found then
+        SetPedCoordsKeepVehicle(ped, coords.x, coords.y, z)
+    else
+        SetPedCoordsKeepVehicle(ped, start.x, start.y, start.z)
+        AdminSystem.NotifyPlayer(nil, 'No ground found at the waypoint.')
     end
 end)

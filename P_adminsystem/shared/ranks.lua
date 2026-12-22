@@ -123,6 +123,41 @@ function AdminSystem.SetStoredGroup(identifiers, group)
     return true
 end
 
+function AdminSystem.ClearStoredGroup(identifiers)
+    for _, identifier in ipairs(identifiers or {}) do
+        storedGroups[identifier] = nil
+        if type(DeleteResourceKvp) == 'function' then pcall(DeleteResourceKvp, rankKey(identifier)) end
+    end
+    if type(FlushResourceKvp) == 'function' then pcall(FlushResourceKvp) end
+end
+
+-- ESX changed this player's group, so ESX is now authoritative. A demotion to 'user'
+-- is remembered so that an old stored rank or ACE permission cannot bring it back.
+function AdminSystem.SyncStoredGroup(identifiers, group)
+    if AdminSystem.NormalizeGroup(group) == 'user' then
+        AdminSystem.SetStoredGroup(identifiers, 'user')
+    else
+        AdminSystem.ClearStoredGroup(identifiers)
+    end
+end
+
+-- A stored rank that the ESX group already covers is redundant. Removing it lets later
+-- ESX changes (including database edits) take effect.
+function AdminSystem.PruneStoredGroup(identifiers, esxGroup)
+    local stored = AdminSystem.GetStoredGroup(identifiers)
+    if stored and AdminSystem.IsStaffGroup(esxGroup) and AdminSystem.GetGroupRank(esxGroup) >= AdminSystem.GetGroupRank(stored) then
+        AdminSystem.ClearStoredGroup(identifiers)
+    end
+end
+
+-- ESX stores users.identifier as the license hash, optionally prefixed with 'charN:'.
+function AdminSystem.LicenseIdentifier(identifier)
+    if type(identifier) ~= 'string' then return nil end
+    local value = identifier:match('^char%d+:(.+)$') or identifier
+    if #value == 40 and value:match('^%x+$') then return 'license:' .. value end
+    return value
+end
+
 function AdminSystem.SetSessionGroup(source, group)
     source = tonumber(source)
     if not source or source <= 0 or not AdminSystem.IsAllowedSetGroup(group) then return false end
@@ -153,22 +188,31 @@ function AdminSystem.GetAceGroup(source)
     return nil
 end
 
-function AdminSystem.GetPlayerGroup(source)
+local function getEsxGroup(source, player)
+    local framework = AdminSystem.GetESX and AdminSystem.GetESX()
+    if not framework then return nil end
+    if not player and AdminSystem.IsCallable(framework.GetPlayerFromId) then player = framework.GetPlayerFromId(source) end
+    if not player then return nil end
+    if AdminSystem.IsCallable(player.getGroup) then return AdminSystem.NormalizeGroup(player.getGroup()) end
+    return AdminSystem.NormalizeGroup(player.group)
+end
+
+-- Pass the ESX player object when the caller already has it.
+function AdminSystem.GetPlayerGroup(source, player)
     source = tonumber(source)
     if not source or source <= 0 or not AdminSystem.IsPlayerOnline(source) then return 'user' end
     local identifiers = type(GetPlayerIdentifiers) == 'function' and GetPlayerIdentifiers(source) or {}
     local explicit = AdminSystem.GetIdentifierGroup(identifiers)
     if explicit then return explicit end
-    local framework = AdminSystem.GetESX and AdminSystem.GetESX()
-    if framework and type(framework.GetPlayerFromId) == 'function' then
-        local player = framework.GetPlayerFromId(source)
-        if player then
-            if type(player.getGroup) == 'function' then return AdminSystem.NormalizeGroup(player.getGroup()) or 'user' end
-            if player.group then return AdminSystem.NormalizeGroup(player.group) or 'user' end
-        end
+    -- Rank granted by this resource (/addadmin, admin menu) or by ACE; a stored rank wins over ACE.
+    local granted = sessionGroups[source]
+        or AdminSystem.GetStoredGroup(AdminSystem.GetStableIdentifiers(source))
+        or AdminSystem.GetAceGroup(source)
+    local esxGroup = getEsxGroup(source, player)
+    if not esxGroup then return granted or 'user' end
+    -- Use whichever of the two is the higher staff rank.
+    if AdminSystem.IsStaffGroup(granted) and AdminSystem.GetGroupRank(granted) > (AdminSystem.GetGroupRank(esxGroup) or 1) then
+        return granted
     end
-    if sessionGroups[source] then return sessionGroups[source] end
-    local stored = AdminSystem.GetStoredGroup(AdminSystem.GetStableIdentifiers(source))
-    if stored then return stored end
-    return AdminSystem.GetAceGroup(source) or 'user'
+    return esxGroup
 end

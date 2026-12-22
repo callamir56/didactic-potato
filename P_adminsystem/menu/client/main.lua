@@ -588,7 +588,7 @@ function StartSpectate(targetId)
         end
         return
     end
-    if data.bucket ~= spectateOrigBucket then TriggerServerEvent('esx_adminsystem:menu:setPlayerBucket', data.bucket) end
+    TriggerServerEvent('esx_adminsystem:menu:setPlayerBucket', data.bucket)
     TriggerEvent('esx_adminsystem:menu:notification', 'success', locale('spectating_player', targetServerId))
     spectateOrigCoords = myOrigCoords
     isSpectating = true
@@ -854,7 +854,7 @@ AddEventHandler('esx_adminsystem:menu:deleteAllVehicles', function()
 end)
 RegisterNetEvent('esx_adminsystem:menu:receiveAnnouncement')
 AddEventHandler('esx_adminsystem:menu:receiveAnnouncement', function(data)
-    SendNUI('openAnnouncement', { text = data.message, admin = data.admin })
+    SendNUI('openAnnouncement', { text = data.message, admin = data.admin, duration = data.duration })
 end)
 RegisterNetEvent('esx_adminsystem:menu:staffChatMsg')
 AddEventHandler('esx_adminsystem:menu:staffChatMsg', function(msg) SendNUI('addStaffMessage', msg) end)
@@ -946,7 +946,7 @@ RegisterNetEvent('esx_adminsystem:menu:receiveWarn')
 AddEventHandler('esx_adminsystem:menu:receiveWarn', function(reason, adminName)
     SendNUI('openWarn', { reason = reason, admin = adminName })
     SetNuiFocus(true, true)
-    PlaySoundFrontend(-1, "Background_Loop", "Money_Loop_Soundset", 0)
+    PlaySoundFrontend(-1, "CHECKPOINT_MISSED", "HUD_MINI_GAME_SOUNDSET", true)
 end)
 RegisterNetEvent('esx_adminsystem:menu:receiveDM')
 AddEventHandler('esx_adminsystem:menu:receiveDM', function(adminName, message)

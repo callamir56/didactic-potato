@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS gang_vehicles (
     model BIGINT NOT NULL DEFAULT 0,
     label VARCHAR(64) DEFAULT NULL,
     props LONGTEXT DEFAULT NULL,
-    stored TINYINT NOT NULL DEFAULT 1,
+    `stored` TINYINT NOT NULL DEFAULT 1,
     PRIMARY KEY (id),
     UNIQUE KEY idx_gang_plate (gang_id, plate),
     KEY idx_vehicles_gang (gang_id)

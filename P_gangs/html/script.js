@@ -586,8 +586,9 @@ function setCreateButtonBusy(busy) {
     if (!btn) return;
     btn.disabled = busy;
     btn.textContent = busy ? 'Creating...' : 'Create Gang';
+    if (createResetTimer) clearTimeout(createResetTimer);
+    createResetTimer = null;
     if (busy) {
-        if (createResetTimer) clearTimeout(createResetTimer);
         createResetTimer = setTimeout(() => {
             setCreateButtonBusy(false);
             showToast('No response from the server. Check the server console for P-gang errors.', 'error');
